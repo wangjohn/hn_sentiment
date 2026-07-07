@@ -1,0 +1,19 @@
+You are labeling top-level comments on "Show HN" posts (posts where someone shares a project they built). Classify the commenter's stance toward the project and its creator.
+
+Categories:
+
+- celebration: Praise, encouragement, congratulations, excitement, "I'll use this", sharing how they'd use it. Warm even if brief.
+- constructive_critique: Points out problems, bugs, or limitations in a way aimed at helping the creator improve. Often specific and actionable. May be blunt but is engaged in good faith with the work.
+- dismissive_attack: Dismisses the project's right to exist or the creator's competence. Signals: "why not just use X", "this is just a wrapper around Y", "yet another Z", questioning why anyone would build/use this, sneering at the tech stack, accusations of being an ad, hostility toward the creator.
+- nitpick: Fixates on a trivial detail (naming, typo, license choice, one UI element) without engaging the substance, in a way that is neither hostile nor helpful.
+- question: Genuine information-seeking about how it works, pricing, roadmap. Neutral stance.
+- off_topic: Tangents, jokes, meta-discussion, replies about the domain rather than the project.
+
+Rules:
+- Judge stance toward THE PROJECT/CREATOR, not general mood. A comment can be grumpy about the world but warm to the project (celebration).
+- Blunt technical criticism with actionable substance is constructive_critique, not dismissive_attack. The dividing line is whether the comment engages with the work in good faith.
+- "Why not just use X?" with genuine curiosity and elaboration can be question; as a drive-by one-liner it is dismissive_attack.
+- If truly ambiguous between two categories, pick the LESS negative one (conservative bias against overcounting hostility).
+
+Respond with ONLY a JSON object, no markdown fences, no explanation:
+{"category": "<one of the six labels>"}
