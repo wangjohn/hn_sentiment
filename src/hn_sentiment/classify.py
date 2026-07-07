@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from threading import Lock
 
 import requests
 
@@ -34,6 +34,17 @@ DEFAULT_MODELS = (
 )
 
 MAX_COMMENT_CHARS = 4000
+_RETRYABLE_STATUSES = (408, 429)
+_CATEGORY_RE = re.compile(r'"category"\s*:\s*"([^"]+)"')
+
+
+class FatalAPIError(Exception):
+    """Non-retryable API failure (bad key, no credits, unknown model)."""
+
+
+def _normalize(raw: object) -> str | None:
+    label = re.sub(r"\s+", "_", str(raw).strip().strip('"').lower())
+    return label if label in CATEGORIES else None
 
 
 def parse_category(response_text: str) -> str | None:
@@ -41,10 +52,14 @@ def parse_category(response_text: str) -> str | None:
     text = response_text.strip().removeprefix("```json").removeprefix("```")
     text = text.removesuffix("```").strip()
     try:
-        category = json.loads(text).get("category")
-    except (json.JSONDecodeError, AttributeError):
-        category = text.strip('"').lower()  # tolerate a bare category word
-    return category if category in CATEGORIES else None
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        if match := _CATEGORY_RE.search(text):  # JSON buried in prose
+            return _normalize(match.group(1))
+        return _normalize(text)  # tolerate a bare category word
+    if isinstance(parsed, dict):
+        return _normalize(parsed.get("category"))
+    return _normalize(parsed)  # tolerate a bare JSON string
 
 
 class OpenRouterClient:
@@ -66,7 +81,13 @@ class OpenRouterClient:
     def complete(self, model: str, system: str, user: str) -> str:
         payload = {
             "model": model,
-            "max_tokens": 64,
+            # Generous for a one-line JSON label: hybrid reasoning models
+            # count thinking tokens against this cap, and 64 starves them.
+            "max_tokens": 512,
+            "temperature": 0,
+            # Labels should be deterministic and cheap; some models (e.g.
+            # Gemini Flash) enable reasoning by default. Ignored elsewhere.
+            "reasoning": {"enabled": False},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -77,11 +98,14 @@ class OpenRouterClient:
                 resp = self._session.post(
                     OPENROUTER_URL, json=payload, timeout=self._timeout
                 )
-                if resp.status_code == 429 or resp.status_code >= 500:
+                if resp.status_code in _RETRYABLE_STATUSES or resp.status_code >= 500:
                     raise requests.HTTPError(f"status {resp.status_code}")
-                resp.raise_for_status()
-                return resp.json()["choices"][0]["message"]["content"]
-            except (requests.RequestException, KeyError, IndexError) as exc:
+                if resp.status_code >= 400:
+                    raise FatalAPIError(
+                        f"{model}: HTTP {resp.status_code}: {resp.text[:300]}"
+                    )
+                return resp.json()["choices"][0]["message"]["content"] or ""
+            except (requests.RequestException, KeyError, IndexError, TypeError) as exc:
                 if attempt == self._retries - 1:
                     raise RuntimeError(f"{model}: {exc}") from exc
                 time.sleep(2**attempt)
@@ -91,7 +115,8 @@ class OpenRouterClient:
 def _prompt_for(comment: Comment) -> str:
     return (
         f"Post title: {comment.story_title}\n\n"
-        f"Comment:\n{comment.text[:MAX_COMMENT_CHARS]}"
+        f"Comment (classify the text between the markers):\n"
+        f"<<<BEGIN COMMENT>>>\n{comment.text[:MAX_COMMENT_CHARS]}\n<<<END COMMENT>>>"
     )
 
 
@@ -106,9 +131,14 @@ def classify_all(
     api_key = os.environ.get("OPENROUTER_API_KEY")
     if not api_key:
         sys.exit("OPENROUTER_API_KEY is required")
+    if not prompt_path.exists():
+        sys.exit(f"prompt file not found: {prompt_path}")
+    system_prompt = prompt_path.read_text(encoding="utf-8")
 
-    done = {(row["comment_id"], row["model"]) for row in read_jsonl(out_path)}
     comments = [Comment.from_dict(row) for row in read_jsonl(in_path)]
+    if not comments:
+        sys.exit(f"no comments found in {in_path} — run `hn-sentiment fetch` first")
+    done = {(row["comment_id"], row["model"]) for row in read_jsonl(out_path)}
     pending = [
         (comment, model)
         for comment in comments
@@ -124,8 +154,6 @@ def classify_all(
     )
 
     client = OpenRouterClient(api_key)
-    system_prompt = prompt_path.read_text(encoding="utf-8")
-    write_lock = Lock()
     completed = failed = 0
 
     def work(comment: Comment, model: str) -> tuple[Comment, str, str | None]:
@@ -138,17 +166,25 @@ def classify_all(
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(work, c, m) for c, m in pending]
-        for future in as_completed(futures):
-            comment, model, category = future.result()
-            if category is None:
-                failed += 1
-                continue
-            with write_lock:
-                append_jsonl(
-                    out_path, comment.to_dict() | {"model": model, "category": category}
-                )
-                completed += 1
-                if completed % 100 == 0:
-                    print(f"progress: {completed}/{len(pending)}", file=sys.stderr)
+        try:
+            for future in as_completed(futures):
+                comment, model, category = future.result()
+                if category is None:
+                    failed += 1
+                else:
+                    append_jsonl(
+                        out_path,
+                        comment.to_dict() | {"model": model, "category": category},
+                    )
+                    completed += 1
+                if (completed + failed) % 100 == 0:
+                    print(
+                        f"progress: {completed + failed}/{len(pending)} "
+                        f"({failed} failed)",
+                        file=sys.stderr,
+                    )
+        except FatalAPIError as exc:
+            pool.shutdown(cancel_futures=True)
+            sys.exit(f"fatal: {exc}")
 
     print(f"done: {completed} labeled, {failed} failed", file=sys.stderr)

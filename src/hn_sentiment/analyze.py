@@ -34,6 +34,11 @@ def hostility_index(counts: Counter[str]) -> float:
     return counts["dismissive_attack"] / substantive if substantive else 0.0
 
 
+def _dedupe(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the newest label per (comment, model)."""
+    return list({(r["comment_id"], r["model"]): r for r in rows}.values())
+
+
 def _filter(rows: list[dict[str, Any]], top_ranks: int) -> list[dict[str, Any]]:
     return [r for r in rows if not top_ranks or r["rank"] <= top_ranks]
 
@@ -45,8 +50,12 @@ def by_model(rows: list[dict[str, Any]]) -> dict[tuple[str, int], Counter[str]]:
     return counts
 
 
-def consensus(rows: list[dict[str, Any]]) -> dict[int, Counter[str]]:
-    """Majority vote across models per comment, grouped by year."""
+def consensus(rows: list[dict[str, Any]], min_votes: int = 1) -> dict[int, Counter[str]]:
+    """Majority vote across models per comment, grouped by year.
+
+    Comments with fewer than min_votes labels (models that errored or
+    returned garbage are absent) are excluded from the consensus view.
+    """
     votes: dict[int, Counter[str]] = defaultdict(Counter)
     years: dict[int, int] = {}
     for row in rows:
@@ -55,6 +64,8 @@ def consensus(rows: list[dict[str, Any]]) -> dict[int, Counter[str]]:
 
     counts: dict[int, Counter[str]] = defaultdict(Counter)
     for comment_id, tally in votes.items():
+        if sum(tally.values()) < min_votes:
+            continue
         top = max(tally.values())
         tied = [c for c, n in tally.items() if n == top]
         winner = min(tied, key=_TIE_ORDER.index)
@@ -86,17 +97,35 @@ def _write_csv(
     print(f"wrote {path}", file=sys.stderr)
 
 
-def analyze(in_path: Path, out_dir: Path, top_ranks: int = 0) -> None:
-    rows = _filter(list(read_jsonl(in_path)), top_ranks)
+def analyze(
+    in_path: Path, out_dir: Path, top_ranks: int = 0, min_votes: int = 1
+) -> None:
+    raw = list(read_jsonl(in_path))
+    deduped = _dedupe(raw)
+    if len(deduped) < len(raw):
+        print(
+            f"note: ignored {len(raw) - len(deduped)} duplicate (comment, model) "
+            "labels, keeping the newest",
+            file=sys.stderr,
+        )
+    rows = _filter(deduped, top_ranks)
     if not rows:
         sys.exit(f"no labeled rows found in {in_path}")
 
+    coverage = Counter(Counter(r["comment_id"] for r in rows).values())
+    print(
+        "panel coverage (labels per comment -> comments): "
+        + ", ".join(f"{k}: {n}" for k, n in sorted(coverage.items(), reverse=True)),
+        file=sys.stderr,
+    )
+
+    consensus_counts = consensus(rows, min_votes)
     _write_csv(out_dir / "by_year_model.csv", by_model(rows), ["model", "year"])
-    _write_csv(out_dir / "by_year_consensus.csv", consensus(rows), ["year"])
+    _write_csv(out_dir / "by_year_consensus.csv", consensus_counts, ["year"])
 
     # Human-readable summary of the consensus view.
     print(f"{'year':<6} {'total':<6} " + " ".join(f"{c:<22}" for c in CATEGORIES) + " hostility")
-    for year, counts in sorted(consensus(rows).items()):
+    for year, counts in sorted(consensus_counts.items()):
         total = sum(counts.values())
         cells = " ".join(f"{counts[c] / total:<22.3f}" for c in CATEGORIES)
         print(f"{year:<6} {total:<6} {cells} {hostility_index(counts):.3f}")

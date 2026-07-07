@@ -2,16 +2,24 @@
 name = "hn-sentiment"
 version = "0.1.0"
 description = "Is Hacker News becoming more negative? A longitudinal analysis of Show HN comment stances."
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "requests>=2.32",
 ]
 
+[project.urls]
+Repository = "https://github.com/wangjohn/hn_sentiment"
+
 [project.scripts]
 hn-sentiment = "hn_sentiment.cli:main"
 
+[dependency-groups]
+dev = ["pytest>=8"]
+
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
