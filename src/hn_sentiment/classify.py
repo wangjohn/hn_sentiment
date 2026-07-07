@@ -56,7 +56,7 @@ class OpenRouterClient:
             {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
-                "HTTP-Referer": "https://github.com/wangjohn/hn-sentiment",
+                "HTTP-Referer": "https://github.com/wangjohn/hn_sentiment",
                 "X-Title": "hn-sentiment",
             }
         )
