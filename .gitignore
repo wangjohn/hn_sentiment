@@ -1,2 +1,5 @@
 data/*.jsonl
 results/*.csv
+__pycache__/
+*.pyc
+*.egg-info/

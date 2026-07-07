@@ -14,24 +14,28 @@ Prior work ([Dubach 2026](https://philippdubach.com/posts/65-of-hacker-news-post
 
 ## Usage
 
+Requires Python 3.12+.
+
 ```bash
+pip install -e .
+
 # 1. Fetch (~1–2 hours, rate-limited politely; no API key needed)
-go run ./cmd/fetch -start 2012 -end 2025 -per-year 200
+hn-negativity fetch --start 2012 --end 2025 --per-year 200
 
 # 2. Classify (resumable; ~30k comments ≈ a few dollars with Haiku)
 export ANTHROPIC_API_KEY=sk-...
-go run ./cmd/classify -workers 4
+hn-negativity classify --workers 4
 
 # Sanity-check the prompt on a small batch first:
-go run ./cmd/classify -limit 200
+hn-negativity classify --limit 200
 
 # 3. Aggregate
-go run ./cmd/analyze
-# Also try: go run ./cmd/analyze -top-ranks 3
+hn-negativity analyze
+# Also try: hn-negativity analyze --top-ranks 3
 # (top-ranked comments proxy what the community upvotes to visibility)
 ```
 
-Zero Go dependencies — stdlib only.
+Pipeline layout: `src/hn_negativity/` — `algolia.py` (API client), `fetch.py` (sampling), `classify.py` (LLM labeling), `analyze.py` (aggregation), `models.py` (shared dataclasses), `cli.py` (entry point).
 
 ## Known confounds & mitigations
 
