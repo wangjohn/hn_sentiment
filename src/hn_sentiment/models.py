@@ -37,14 +37,3 @@ class Comment:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Self:
         return cls(**{f: d[f] for f in cls.__dataclass_fields__})
-
-
-@dataclass(frozen=True, slots=True)
-class LabeledComment(Comment):
-    """A comment with its classified stance."""
-
-    category: str
-
-    def __post_init__(self) -> None:
-        if self.category not in CATEGORIES:
-            raise ValueError(f"unknown category: {self.category!r}")
